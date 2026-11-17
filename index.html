@@ -227,6 +227,23 @@ a{color:inherit}
 .tk-row{display:flex;gap:6px;flex-wrap:wrap}
 .tk-act{display:flex;gap:8px;margin-top:16px}
 .tk-del{flex:1;padding:13px;border-radius:14px;border:2px solid #FFB3C6;color:#FF5E8A;font-weight:800;font-size:14px;background:#fff}
+
+/* Motion: floating label / circular reveal / context menu (2026-11-17) */
+.fl-wrap{position:relative;flex:1}
+.fl-input{margin:0}
+.fl-label{position:absolute;left:11px;top:50%;transform:translateY(-50%);font-size:15px;color:#BBB;pointer-events:none;transition:all .2s ease;padding:0 3px;line-height:1.2;white-space:nowrap}
+.fl-up{top:0;font-size:11px;font-weight:800;color:#FF5E8A;background:#fff}
+@keyframes circReveal{from{clip-path:circle(0px at var(--rx,50%) var(--ry,0px))}to{clip-path:circle(160% at var(--rx,50%) var(--ry,0px))}}
+.reveal-in{animation:circReveal .35s ease-out both}
+@media (prefers-reduced-motion:reduce){.reveal-in{animation:fadeIn .35s ease both}}
+.lp{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:opacity .2s,transform .25s ease,box-shadow .25s ease,background .25s ease}
+.lp-open{transform:translateY(-2px) scale(1.02);background:#fff;border-radius:12px;box-shadow:0 8px 20px rgba(0,0,0,.16);position:relative;z-index:5}
+.ctx-overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:600;animation:fadeIn .18s ease}
+.ctx-menu{position:fixed;min-width:200px;background:#fff;border-radius:14px;padding:6px;box-shadow:0 10px 32px rgba(0,0,0,.25);z-index:601;transform-origin:top left;animation:ctxPop .25s cubic-bezier(.25,1.4,.5,1)}
+@keyframes ctxPop{0%{transform:scale(.85);opacity:0}100%{transform:scale(1);opacity:1}}
+.ctx-btn{display:block;width:100%;text-align:left;padding:11px 12px;font-size:14px;font-weight:700;border-radius:9px;color:#333}
+.ctx-btn:active{background:#FFF0F5}
+.ctx-danger{color:#E53935}
 </style>
 </head>
 <body>
@@ -661,6 +678,20 @@ function MainApp({ db, onReset }) {
     if (add.length) setTasks(p => [...p, ...add]);
   }, [notes, tasks, synced]);
 
+  // ── Motion: circular reveal（タブ切替時、タップしたタブの位置から円形に広げる） ──
+  const contentRef = useRef(null);
+  const [rev, setRev] = useState(null);
+  const switchTab = (k, e) => {
+    if (k !== tab) {
+      try {
+        const b = e.currentTarget.getBoundingClientRect();
+        const c = contentRef.current.getBoundingClientRect();
+        setRev({ x:Math.round(b.left + b.width/2 - c.left), y:Math.round(b.top + b.height/2 - c.top) });
+      } catch {}
+    }
+    setTab(k);
+  };
+
   const TABS = [
     { k:'menu',   label:'🍽 献立' },
     { k:'shop',   label:'🛒 買い物' },
@@ -711,12 +742,14 @@ function MainApp({ db, onReset }) {
         ),
       ),
       h('div', { className:'tabs' },
-        TABS.map(t => h('button', { key:t.k, className:'tab'+(tab===t.k?' on':''), onClick:()=>setTab(t.k) }, t.label))
+        TABS.map(t => h('button', { key:t.k, className:'tab'+(tab===t.k?' on':''), onClick:e=>switchTab(t.k, e) }, t.label))
       ),
     ),
     // Content — with 3D perspective slide on tab change
-    h('div', { className:'content', key:tab,
-      style: tab==='board' ? { padding:0, overflow:'hidden', position:'relative' } : {}
+    h('div', { className:'content'+(rev?' reveal-in':''), key:tab, ref:contentRef,
+      style: Object.assign(
+        tab==='board' ? { padding:0, overflow:'hidden', position:'relative' } : {},
+        rev ? { '--rx':rev.x+'px', '--ry':rev.y+'px' } : {})
     },
       tab==='menu'   && h(MenuTab,   { shopping, setShopping, shopCats, members }),
       tab==='shop'   && h(ShopTab,   { shopping, setShopping, shopCats, setShopCats, members, cornerMap, setCornerMap }),
@@ -1167,9 +1200,19 @@ function ShopTab({ shopping, setShopping, shopCats, setShopCats, members, corner
   const [filter,  setFilter]  = useState('all');
   const [viewMode, setViewMode] = useState('list'); // 'list'=一覧 | 'sort'=コーナー仕分け
   const [showMgr, setShowMgr] = useState(false);
+  const [addFocus, setAddFocus] = useState(false);
   const [newCatNm,setNewCatNm]= useState('');
   const [newCatCl,setNewCatCl]= useState(PAL[0]);
   const inputRef = useRef(null);
+
+  // 長押しメニューの表示状態（ShopItem の長押しで onCtxMenu 経由で開く）
+  const [ctx, setCtx] = useState(null);
+  const openCtx = p => {
+    const mw = 216, mh = p.actions.length * 49 + 14;
+    setCtx({ ...p,
+      x: Math.max(8, Math.min(p.x, window.innerWidth - mw - 8)),
+      y: Math.max(8, Math.min(p.y, window.innerHeight - mh - 8)) });
+  };
 
   useEffect(() => { if (!memId && members[0]) setMemId(members[0].id); }, [members]);
   useEffect(() => { if (!catId && shopCats[0]) setCatId(shopCats[0].id); }, [shopCats]);
@@ -1245,12 +1288,12 @@ function ShopTab({ shopping, setShopping, shopCats, setShopCats, members, corner
   });
 
   const renderPending = (items, useCorners) => {
-    if (!useCorners) return items.map(item => h(ShopItem, { key:item.id, item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit }));
+    if (!useCorners) return items.map(item => h(ShopItem, { key:item.id, item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit, onCtxMenu:openCtx }));
     const renderRow = e => e.merged
       ? h(ShopItem, { key:e.ids.join('+'), item:e.item, members, shopCats,
-          onToggle:() => toggleMany(e.ids), onDel:() => delMany(e.ids), onEdit:(id, changes) => editMerged(e, changes),
+          onToggle:() => toggleMany(e.ids), onDel:() => delMany(e.ids), onEdit:(id, changes) => editMerged(e, changes), onCtxMenu:openCtx,
           corner:cornerOfItem(e.item), onSetCorner:key => setCorner(e.item, key) })
-      : h(ShopItem, { key:e.item.id, item:e.item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit,
+      : h(ShopItem, { key:e.item.id, item:e.item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit, onCtxMenu:openCtx,
           corner:cornerOfItem(e.item), onSetCorner:key => setCorner(e.item, key) });
     return CORNERS.map(cn => ({ cn, rows: aggregate(items.filter(i => cornerOfItem(i) === cn.k)) }))
       .filter(g => g.rows.length > 0)
@@ -1285,8 +1328,12 @@ function ShopTab({ shopping, setShopping, shopCats, setShopCats, members, corner
     // Add card
     h('div', { className:'card' },
       h('div', { style:{display:'flex',gap:8,marginBottom:10} },
-        h('input', { ref:inputRef, className:'field', style:{margin:0,flex:1}, placeholder:'商品を追加…', maxLength:LIM.text,
-          value:text, onChange:e=>setText(e.target.value), onKeyDown:e=>e.key==='Enter'&&add() }),
+        h('div', { className:'fl-wrap' },
+          h('input', { ref:inputRef, className:'field fl-input', maxLength:LIM.text,
+            value:text, onChange:e=>setText(e.target.value), onKeyDown:e=>e.key==='Enter'&&add(),
+            onFocus:()=>setAddFocus(true), onBlur:()=>setAddFocus(false) }),
+          h('span', { className:'fl-label'+((addFocus || text) ? ' fl-up' : '') }, '商品を追加'),
+        ),
         h('button', { onClick:add, style:{padding:'0 18px',background:'#FF5E8A',color:'#fff',borderRadius:12,fontSize:24,fontWeight:900,boxShadow:'0 3px 12px rgba(255,94,138,.32)',flexShrink:0} }, '＋'),
       ),
       h('div', { style:{marginBottom:10} },
@@ -1361,7 +1408,7 @@ function ShopTab({ shopping, setShopping, shopCats, setShopCats, members, corner
               h('div', { className:'cat-items' },
                 renderPending(g.pending, viewMode==='sort' && !!(superCat && g.cat.id===superCat.id)),
                 g.done.length>0 && h('div', { style:{opacity:.38,borderTop:'1px dashed #EEE',paddingTop:2,marginTop:4} },
-                  g.done.map(item => h(ShopItem, { key:item.id, item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit })),
+                  g.done.map(item => h(ShopItem, { key:item.id, item, members, shopCats, onToggle:toggle, onDel:del, onEdit:edit, onCtxMenu:openCtx })),
                 ),
               ),
             )))
@@ -1371,15 +1418,22 @@ function ShopTab({ shopping, setShopping, shopCats, setShopCats, members, corner
             : h(Fragment,null,
                 renderPending((filtered??[]).filter(i=>!i.done), viewMode==='sort' && !!(superCat && filter===superCat.id)),
                 (filtered??[]).filter(i=>i.done).length>0&&h('div',{style:{opacity:.38,borderTop:'1px dashed #EEE',paddingTop:2,marginTop:4}},
-                  (filtered??[]).filter(i=>i.done).map(item=>h(ShopItem,{key:item.id,item,members,shopCats,onToggle:toggle,onDel:del,onEdit:edit}))
+                  (filtered??[]).filter(i=>i.done).map(item=>h(ShopItem,{key:item.id,item,members,shopCats,onToggle:toggle,onDel:del,onEdit:edit,onCtxMenu:openCtx}))
                 ),
               )
         ),
+    // 長押しメニュー（背景タップか項目の選択で閉じる）
+    ctx && h('div', { className:'ctx-overlay', onClick:()=>setCtx(null) },
+      h('div', { className:'ctx-menu', style:{ left:ctx.x, top:ctx.y }, onClick:e=>e.stopPropagation() },
+        ctx.actions.map((a, i) => h('button', { key:i, className:'ctx-btn'+(a.danger?' ctx-danger':''),
+          onClick:()=>{ setCtx(null); a.fn(); } }, a.label))
+      )
+    ),
     done.length>0 && h('button', { className:'btn btn-ghost warn', style:{width:'100%',marginTop:4}, onClick:clearDone },
       `✅ 完了済みを削除 (${done.length}件)`),
   );
 }
-function ShopItem({ item, members, shopCats, onToggle, onDel, onEdit, corner, onSetCorner }) {
+function ShopItem({ item, members, shopCats, onToggle, onDel, onEdit, corner, onSetCorner, onCtxMenu }) {
   const m = members.find(x => x.id===item.memberId) ?? members[0];
   const cat = shopCats.find(c => c.id===item.catId) ?? shopCats[0];
   const [editing,    setEditing]    = useState(false);
@@ -1387,6 +1441,18 @@ function ShopItem({ item, members, shopCats, onToggle, onDel, onEdit, corner, on
   const [editCatId,  setEditCatId]  = useState(item.catId);
   const [editMemId,  setEditMemId]  = useState(item.memberId);
   const inputRef = useRef(null);
+  // 長押しメニュー用（約0.5秒長押しで開く）
+  const pressTimer = useRef(null);
+  const pressXY    = useRef(null);
+  const lpFired    = useRef(false);
+  const [lifted, setLifted] = useState(false);
+  useEffect(() => {
+    if (!lifted) return;
+    const clear = () => setLifted(false);
+    window.addEventListener('pointerdown', clear, true);
+    return () => window.removeEventListener('pointerdown', clear, true);
+  }, [lifted]);
+  useEffect(() => () => clearTimeout(pressTimer.current), []);
 
   const startEdit = e => {
     e.stopPropagation();
@@ -1400,6 +1466,30 @@ function ShopItem({ item, members, shopCats, onToggle, onDel, onEdit, corner, on
     setEditing(false);
   };
   const cancelEdit = () => setEditing(false);
+
+  // ── 長押しメニュー: 0.5秒長押しで、既存の操作（買った/編集/担当/削除）を出す ──
+  const lpStart = e => {
+    pressXY.current = { x:e.clientX, y:e.clientY };
+    clearTimeout(pressTimer.current);
+    pressTimer.current = setTimeout(() => {
+      lpFired.current = true;
+      setTimeout(() => { lpFired.current = false; }, 1000);
+      setLifted(true);
+      if (!onCtxMenu) return;
+      const idx = members.findIndex(x => x.id===item.memberId);
+      const nextM = members.length > 1 ? members[(idx+1)%members.length] : null;
+      const acts = [{ label: item.done ? '↩ 未完了に戻す' : '✓ 買ったにする', fn: () => onToggle(item.id) }];
+      if (!item.done) acts.push({ label:'✏️ 編集', fn: () => startEdit({ stopPropagation(){} }) });
+      if (!item.done && nextM) acts.push({ label:'👤 担当を変える（'+nextM.name+'）', fn: () => onEdit(item.id, { memberId: nextM.id }) });
+      acts.push({ label:'🗑 削除', danger:true, fn: () => onDel(item.id) });
+      onCtxMenu({ x:pressXY.current.x, y:pressXY.current.y, actions:acts });
+    }, 500);
+  };
+  const lpCancel = () => clearTimeout(pressTimer.current);
+  const lpMove = e => {
+    if (!pressXY.current) return;
+    if (Math.abs(e.clientX-pressXY.current.x) > 10 || Math.abs(e.clientY-pressXY.current.y) > 10) lpCancel();
+  };
 
   if (editing) return h('div', { className:'shop-item', style:{flexDirection:'column',alignItems:'stretch',gap:8,padding:'10px 0'} },
     h('input', { ref:inputRef, className:'field', style:{margin:0,fontSize:15},
@@ -1457,7 +1547,10 @@ function ShopItem({ item, members, shopCats, onToggle, onDel, onEdit, corner, on
     ),
   );
 
-  return h('div', { className:'shop-item'+(item.done?' done':'') },
+  return h('div', { className:'shop-item lp'+(item.done?' done':'')+(lifted?' lp-open':''),
+    onPointerDown:lpStart, onPointerUp:lpCancel, onPointerLeave:lpCancel, onPointerCancel:lpCancel, onPointerMove:lpMove,
+    onContextMenu:e=>e.preventDefault(),
+    onClickCapture:e=>{ if (lpFired.current) { lpFired.current = false; e.stopPropagation(); } } },
     h('button', { className:'chk'+(item.done?' on':''), onClick:()=>onToggle(item.id) },
       item.done && h('span', { className:'chk-icon' }, '✓')),
     h('span', { style:{fontSize:19,flexShrink:0} }, m?.emoji),
