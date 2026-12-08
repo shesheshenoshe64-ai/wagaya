@@ -787,7 +787,19 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
   const [showSteps, setShowSteps] = useState(false);
   const [rolling,   setRolling]   = useState(false);
   const [dispName,  setDispName]  = useState('');
+  const [sugs,      setSugs]      = useState([]);
+  const [sugDate,   setSugDate]   = useState('');
   const timerRef = useRef(null);
+
+  // Museの提案（suggestions.json を週1回差し替え。取れなければセクションごと出さない）
+  useEffect(() => {
+    let alive = true;
+    fetch('suggestions.json', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null)
+      .then(d => { if (alive && d && Array.isArray(d.items)) { setSugs(d.items); setSugDate(d.updated || ''); } })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   const R2 = RECIPES.map(r => {
     const m = RMETA[r.name] || {};
@@ -869,6 +881,11 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
     setServings(3);
     setAdded(false);
     setShowSteps(false);
+  };
+
+  const chooseSug = s => {
+    choose({ ...s, tags: [] });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const changeMood = k => {
@@ -1102,6 +1119,45 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
             className:'btn btn-purple', style:{boxShadow:'none'},
             onClick:addToShop,
           }, '🛒 材料を買い物メモに追加する'),
+    ),
+
+    // ── Museの提案（バズ＆旬） ─────────────────────────────────────────────
+    sugs.length > 0 && h('div', { style:{ marginTop:18 } },
+      h('div', { style:{ display:'flex', alignItems:'baseline', gap:8, marginBottom:3 } },
+        h('span', { style:{ fontSize:16, fontWeight:800, color:'#333' } }, '✨ Museの提案'),
+        sugDate && h('span', { style:{ fontSize:11, color:'#AAA', fontWeight:700 } }, sugDate + ' 更新'),
+      ),
+      h('div', { style:{ fontSize:12, color:'#999', marginBottom:10 } },
+        'バズってるレシピと旬のごはんを、週1回お届けします。タップで決定できます'),
+      sugs.map((s, i) => {
+        const cc = CAT_COLORS[s.cat] ?? '#FF5E8A';
+        const buzz = s.tag === 'バズ';
+        return h('div', {
+          key: s.name + '-' + i,
+          className: 'card',
+          onClick: () => chooseSug(s),
+          style: {
+            borderLeft: '6px solid ' + cc, cursor: 'pointer',
+            padding: '13px 14px', marginBottom: 10,
+          },
+        },
+          h('div', { style:{ display:'flex', alignItems:'center', gap:7, marginBottom:5, flexWrap:'wrap' } },
+            h('span', { style:{
+              display:'inline-block', padding:'2px 9px', borderRadius:20, fontSize:11, fontWeight:800,
+              background: buzz ? '#FF5E8A' : '#27AE60', color:'#fff',
+            }}, buzz ? '🔥 バズ' : '🍃 旬'),
+            h('span', { style:{ fontSize:17, fontWeight:800, color:'#333' } }, s.name),
+            h('span', { style:{ fontSize:11, color:'#AAA', fontWeight:700 } }, s.cat + '・約' + (s.t || 30) + '分'),
+          ),
+          s.note && h('div', { style:{ fontSize:12.5, color:'#666', lineHeight:1.6, marginBottom:5 } }, s.note),
+          h('div', { style:{ fontSize:12, color:'#999' } },
+            '主な材料：' + (s.ings || []).slice(0, 3).map(g => g[0]).join('・')),
+          h('div', { style:{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginTop:5 } },
+            h('span', { style:{ fontSize:11, color:'#BBB' } }, s.src || ''),
+            h('span', { style:{ fontSize:11.5, color:cc, fontWeight:800 } }, 'タップで決定 →'),
+          ),
+        );
+      })
     ),
   );
 }
