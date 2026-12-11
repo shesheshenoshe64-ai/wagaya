@@ -922,6 +922,39 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
     setAdded(true);
   };
 
+  // レシピ共有（スクショの代わりにテキストでLINE等へ）
+  const shareRecipe = async () => {
+    if (!recipe) return;
+    const line = ([name, baseAmt, unit]) => {
+      const a = unit === '人分' ? servings + '人分'
+        : unit === '適量' ? '適量'
+        : fmtAmt(baseAmt, servings, baseServ) + (unit ? ' ' + unit : '');
+      return '・' + name + ' ' + a;
+    };
+    const lines = [
+      '🍳 ' + recipe.name + '（' + servings + '人前・約' + (recipe.t || 30) + '分）',
+      '',
+      '【材料】',
+      ...recipe.ings.map(line),
+    ];
+    if (recipe.seas && recipe.seas.length) lines.push('', '【調味料】', ...recipe.seas.map(line));
+    lines.push('', '【作り方】', ...recipe.steps.map((s, i) => (i + 1) + '. ' + s));
+    if (recipe.tip) lines.push('', '💡 コツ：' + recipe.tip);
+    const text = lines.join('\n');
+    try {
+      if (!navigator.share) throw new Error('no share');
+      await navigator.share({ title: recipe.name, text });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      try {
+        await navigator.clipboard.writeText(text);
+        alert('レシピをコピーしました。LINEに貼り付けて送れます');
+      } catch (_) {
+        alert('共有できませんでした');
+      }
+    }
+  };
+
   const colBase = recipe ? (CAT_COLORS[recipe.cat] ?? '#FF5E8A') : '#FF5E8A';
 
   return h(Fragment, null,
@@ -1122,6 +1155,12 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
             className:'btn btn-purple', style:{boxShadow:'none'},
             onClick:addToShop,
           }, '🛒 材料を買い物メモに追加する'),
+
+      // 共有
+      h('button', {
+        className:'btn btn-ghost', style:{marginTop:10,fontSize:14},
+        onClick: shareRecipe,
+      }, '📤 レシピを共有する（LINEなど）'),
     ),
 
     // ── Museの提案（バズ＆旬） ─────────────────────────────────────────────
