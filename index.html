@@ -940,6 +940,7 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
     if (recipe.seas && recipe.seas.length) lines.push('', '【調味料】', ...recipe.seas.map(line));
     lines.push('', '【作り方】', ...recipe.steps.map((s, i) => (i + 1) + '. ' + s));
     if (recipe.tip) lines.push('', '💡 コツ：' + recipe.tip);
+    if (recipe.url) lines.push('', '🔗 ソース：' + recipe.url);
     const text = lines.join('\n');
     try {
       if (!navigator.share) throw new Error('no share');
