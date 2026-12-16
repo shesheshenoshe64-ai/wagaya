@@ -244,6 +244,20 @@ a{color:inherit}
 .ctx-btn{display:block;width:100%;text-align:left;padding:11px 12px;font-size:14px;font-weight:700;border-radius:9px;color:#333}
 .ctx-btn:active{background:#FFF0F5}
 .ctx-danger{color:#E53935}
+
+/* Apple-style touch feel (2026-12-16): respond on press, spring back on release */
+button,.tab,.chip,.m-chip,.toggle,.type-btn,.step-tab,.chk,.cal-arr,.pal-dot,.tk-fab,.tk-del,.del,.notif-close,.link-btn{touch-action:manipulation;transition:transform .24s cubic-bezier(.25,1.45,.45,1),background-color .15s,color .15s,border-color .15s,opacity .15s}
+button:active,.tab:active,.chip:active,.m-chip:active,.toggle:active,.type-btn:active,.step-tab:active,.tk-fab:active,.tk-del:active,.link-btn:active{transform:scale(.96);transition-duration:.05s}
+.chk:active,.cal-arr:active,.pal-dot:active{transform:scale(.84);transition-duration:.05s}
+.del:active,.notif-close:active{transform:scale(.88);transition-duration:.05s}
+.btn:disabled:active{transform:none}
+.tab:active{background:rgba(255,255,255,.3)}
+@keyframes sheetIn{from{transform:translateY(62%)}to{transform:translateY(0)}}
+.notif-card,.tk-sheet{animation:sheetIn .42s cubic-bezier(.32,.72,0,1) both}
+.notif-card::before,.tk-sheet::before{content:'';display:block;width:38px;height:5px;border-radius:3px;background:#DDD;margin:8px auto 2px}
+.content{overscroll-behavior:contain}
+.chip-row,.tk-chips{overscroll-behavior-x:contain}
+@media (prefers-reduced-motion:reduce){.notif-card,.tk-sheet{animation:fadeIn .2s ease both}button,.tab,.chip,.m-chip,.toggle,.type-btn,.step-tab,.chk{transition:none}}
 </style>
 </head>
 <body>
@@ -2284,19 +2298,19 @@ function createBoard(cvs,root,st){
   function pick(px,py){if(py<L.top+4+L.hh)return null;v2.set(px/L.W*2-1,-(py/L.H)*2+1);rc.setFromCamera(v2,cam);const h=rc.intersectObjects([...cards.values()].map(o=>o.m))[0];return h?cards.get(h.object.userData.id):null}
   const hl=ci=>lanes.forEach((l,i)=>{l.material.color.set(TH.lane);if(i===ci)l.material.color.lerp(new THREE.Color(TK_COL[i].c),.2)});
   function moveTask(id,col,idx){const cur=st.current.tasks,t=cur.find(x=>x.id===id);if(!t)return;const list=visible(col).filter(x=>x.id!==id),rest=cur.filter(x=>x.id!==id),nt={...t,c:col},ref=list[idx];if(ref)rest.splice(rest.findIndex(x=>x.id===ref.id),0,nt);else rest.push(nt);st.current.setTasks(rest)}
-  cvs.addEventListener('pointerdown',e=>{if(P)return;cvs.setPointerCapture(e.pointerId);const[px,py]=pt(e),o=pick(px,py);P={o,x0:px,y0:py,cx:px,cy:py,lx:px,ly:py,sy:scrollY,mode:'wait'};if(o){P.ox=o.g.position.x-(px-L.W/2);P.oy=o.g.position.y-(L.H/2-py)}});
+  let inertia=0;cvs.addEventListener('pointerdown',e=>{inertia=0;if(P)return;cvs.setPointerCapture(e.pointerId);const[px,py]=pt(e),o=pick(px,py);P={o,x0:px,y0:py,cx:px,cy:py,lx:px,ly:py,sy:scrollY,mode:'wait',vy:0,lt:e.timeStamp};if(o){P.ox=o.g.position.x-(px-L.W/2);P.oy=o.g.position.y-(L.H/2-py)}});
   cvs.addEventListener('pointermove',e=>{if(!P)return;const[px,py]=pt(e),dx=px-P.lx,dy=py-P.ly;P.lx=px;P.ly=py;P.cx=px;P.cy=py;
     if(P.mode==='wait'&&Math.hypot(px-P.x0,py-P.y0)>8){P.mode=P.o?'drag':'scroll';if(P.o)P.o.g.scale.setScalar(1.05)}
     if(P.mode==='drag'){const g=P.o.g;g.position.set(px-L.W/2+P.ox,L.H/2-py+P.oy,50);g.rotation.y=clamp(g.rotation.y+dx*.012,-.45,.45);g.rotation.x=clamp(g.rotation.x+dy*.012,-.45,.45);hl(laneAt(g.position.x+L.W/2))}
-    else if(P.mode==='scroll'){scrollY=clamp(P.sy-(py-P.y0),0,maxS());retarget(true)}});
+    else if(P.mode==='scroll'){const dt=Math.max(1,e.timeStamp-P.lt);P.vy=P.vy*.7+(dy/dt)*.3;P.lt=e.timeStamp;scrollY=clamp(P.sy-(py-P.y0),0,maxS());retarget(true)}});
   function end(e){if(!P)return;const p=P;P=null;hl(-1);
     if(p.mode==='drag'){const g=p.o.g;g.scale.setScalar(1);p.o.hold=true;setTimeout(()=>{p.o.hold=false},400);
       const ci=laneAt(g.position.x+L.W/2),py=L.H/2-g.position.y,list=visible(TK_COL[ci].id).filter(x=>x.id!==p.o.t.id),py0=L.top+4+L.hh+8+L.ch/2-scrollY;
       moveTask(p.o.t.id,TK_COL[ci].id,clamp(Math.round((py-py0)/(L.ch+L.gapY)),0,list.length))}
-    else if(p.mode==='wait'&&p.o&&e.type==='pointerup')st.current.open(p.o.t)}
+    else if(p.mode==='scroll'&&e.type==='pointerup')inertia=clamp(-p.vy*16,-42,42);else if(p.mode==='wait'&&p.o&&e.type==='pointerup')st.current.open(p.o.t)}
   cvs.addEventListener('pointerup',end);cvs.addEventListener('pointercancel',end);
   cvs.addEventListener('wheel',e=>{e.preventDefault();scrollY=clamp(scrollY+e.deltaY,0,maxS());retarget(true)},{passive:false});
-  function frame(){raf=requestAnimationFrame(frame);
+  function frame(){raf=requestAnimationFrame(frame);if(!P&&Math.abs(inertia)>.4){const n=clamp(scrollY+inertia,0,maxS());if(n===scrollY)inertia=0;else{scrollY=n;inertia*=.94;retarget(true)}}
     if(P&&P.mode==='drag'){const y=P.cy,d=y>L.H-100?10:y<L.top+L.hh+60?-10:0;if(d){const n=clamp(scrollY+d,0,maxS());if(n!==scrollY){scrollY=n;retarget(false)}}}
     cards.forEach(o=>{const g=o.g;g.rotation.x*=.85;g.rotation.y*=.85;g.rotation.z*=.85;if(o.hold||(P&&P.mode==='drag'&&P.o===o))return;g.position.x+=(o.tx-g.position.x)*.25;g.position.y+=(o.ty-g.position.y)*.25;g.position.z*=.75});
     R.render(S,cam)}
@@ -2391,6 +2405,7 @@ function CfgTab({ members, setMembers, onReset }) {
   );
 }
 
+document.addEventListener('touchstart',()=>{},{passive:true});
 createRoot(document.getElementById('root')).render(h(App, null));
 </script>
 </body>
