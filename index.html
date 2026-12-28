@@ -790,6 +790,63 @@ function fmtAmt(base, servings, baseServings) {
   return Number.isInteger(r) ? String(r) : String(r);
 }
 
+// 共有テキスト用：分量を台所で測れる単位に丸める（表示・買い物合算には使わない）
+function fmtShareAmt(base, servings, baseServings, unit) {
+  const v = base * (servings / baseServings);
+  if (v === 0) return '少々';
+  const fracLabel = f => ({ '0.25':'1/4', '0.333':'1/3', '0.5':'1/2', '0.667':'2/3', '0.75':'3/4' })[String(f)] || '';
+  if (unit === '大さじ' || unit === '小さじ') {
+    // 候補（分数＋「弱」）のうち一番近いものに寄せる。0.8→1弱、1.5→1と1/2
+    const cands = [0, 0.25, 1/3, 0.5, 2/3, 0.75, 0.85];
+    const whole = Math.floor(v);
+    let best = 0, bestDiff = Infinity;
+    for (const c of cands) {
+      const d = Math.abs(v - (whole + c));
+      if (d <= bestDiff) { bestDiff = d; best = c; }
+    }
+    if (best === 0.85) return unit + (whole + 1) + '弱';
+    if (best === 0) return unit + whole;
+    const f = fracLabel(Math.round(best * 1000) / 1000);
+    return unit + (whole > 0 ? whole + 'と' + f : f);
+  }
+  if (unit === 'g' || unit === 'ml') {
+    const step = v >= 100 ? 10 : v >= 20 ? 5 : 1;
+    const r = Math.round(v / step) * step;
+    return (r !== v ? '約' : '') + r + unit;
+  }
+  if (!unit) {
+    const r = Math.round(v * 10) / 10;
+    return String(r);
+  }
+  // 個・本・枚などの数える単位：0.25刻み、0.7以上は次の整数へ「約」で寄せる（0.8本→約1本）
+  const whole = Math.floor(v), frac = v - whole;
+  if (frac >= 0.7) return '約' + (whole + 1) + unit;
+  const q = Math.round(frac * 4) / 4;
+  if (q === 0) return (frac > 0 ? '約' : '') + whole + unit;
+  const exact = Math.abs(frac - q) < 0.001;
+  const f = fracLabel(q);
+  return (exact ? '' : '約') + (whole > 0 ? whole + 'と' + f : f) + unit;
+}
+
+// 共有テキスト用：材料・調味料を行にし、連続する同じ分量は「各」でまとめる
+function shareAmtLines(items, servings, baseServings) {
+  const rows = items.map(([name, baseAmt, unit]) => ({
+    name,
+    amt: unit === '人分' ? servings + '人分'
+      : unit === '適量' ? '適量'
+      : fmtShareAmt(baseAmt, servings, baseServings, unit),
+  }));
+  const out = [];
+  for (let i = 0; i < rows.length;) {
+    let j = i + 1;
+    while (j < rows.length && rows[j].amt === rows[i].amt && rows[i].amt !== '少々' && rows[i].amt !== '適量') j++;
+    if (j - i > 1) out.push('・' + rows.slice(i, j).map(r => r.name).join('、') + '　各' + rows[i].amt);
+    else out.push('・' + rows[i].name + '　' + rows[i].amt);
+    i = j;
+  }
+  return out;
+}
+
 function MenuTab({ shopping, setShopping, shopCats, members }) {
   const [mood,      setMood]      = useState('all');
   const [cands,     setCands]     = useState(null);
@@ -939,21 +996,21 @@ function MenuTab({ shopping, setShopping, shopCats, members }) {
   // レシピ共有（スクショの代わりにテキストでLINE等へ）
   const shareRecipe = async () => {
     if (!recipe) return;
-    const line = ([name, baseAmt, unit]) => {
-      const a = unit === '人分' ? servings + '人分'
-        : unit === '適量' ? '適量'
-        : fmtAmt(baseAmt, servings, baseServ) + (unit ? ' ' + unit : '');
-      return '・' + name + ' ' + a;
-    };
+    const CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳';
     const lines = [
-      '🍳 ' + recipe.name + '（' + servings + '人前・約' + (recipe.t || 30) + '分）',
+      '🍳 ' + recipe.name,
+      servings + '人前・約' + (recipe.t || 30) + '分',
       '',
       '【材料】',
-      ...recipe.ings.map(line),
+      ...shareAmtLines(recipe.ings, servings, baseServ),
     ];
-    if (recipe.seas && recipe.seas.length) lines.push('', '【調味料】', ...recipe.seas.map(line));
-    lines.push('', '【作り方】', ...recipe.steps.map((s, i) => (i + 1) + '. ' + s));
-    if (recipe.tip) lines.push('', '💡 コツ：' + recipe.tip);
+    if (recipe.seas && recipe.seas.length) lines.push('', '【調味料】', ...shareAmtLines(recipe.seas, servings, baseServ));
+    lines.push('', '【作り方】');
+    recipe.steps.forEach((s, i) => {
+      if (i > 0) lines.push('');
+      lines.push((CIRCLED[i] || (i + 1) + '.') + s);
+    });
+    if (recipe.tip) lines.push('', '💡コツ：' + recipe.tip);
     if (recipe.url) lines.push('', '🔗 ソース：' + recipe.url);
     const text = lines.join('\n');
     try {
