@@ -319,6 +319,7 @@ const safeArr = (v, validator) => Array.isArray(v) ? v.filter(validator) : [];
 const vN = n => n && typeof n.id==='string' && typeof n.text==='string' && n.text.length>0;
 const vT = t => t && typeof t.id==='string' && typeof t.t==='string' && typeof t.c==='string';
 const vCM = e => e && typeof e.id==='string' && typeof e.n==='string' && e.n.length>0 && typeof e.c==='string';
+const vST = e => e && e.id==='ratio' && typeof e.papa==='number' && e.papa>=0 && e.papa<=100;
 
 // ── Config persistence ────────────────────────────────────────────────────────
 const loadCfg = () => { try { const v=localStorage.getItem(LS_CFG); return v?JSON.parse(v):null } catch { return null } };
@@ -560,6 +561,7 @@ function MainApp({ db, onReset }) {
   const [notes,    setNotes]    = useState([]);
   const [tasks, setTasks] = useState([]);
   const [cornerMap, setCornerMap] = useState([]);
+  const [settleCfg, setSettleCfg] = useState([{id:'ratio',papa:50}]);
 
   // ── お知らせポップアップ ──────────────────────────────────────────────────
   const [popup,       setPopup]       = useState(null);  // { items: [{icon,text}] }
@@ -659,6 +661,7 @@ function MainApp({ db, onReset }) {
     listen('notes',    setNotes,    vN, []);
     listen('tasks', setTasks, vT, []);
     listen('cornerMap', setCornerMap, vCM, []);
+    listen('settleCfg', setSettleCfg, vST, [{id:'ratio',papa:50}]);
     return () => unsubs.forEach(u => u());
   }, [db]);
 
@@ -683,6 +686,7 @@ function MainApp({ db, onReset }) {
   useEffect(() => { if (synced) writeDb('shopCats', shopCats); }, [shopCats]);
   useEffect(() => { if (synced) writeDb('tasks', tasks); }, [tasks]);
   useEffect(() => { if (synced) writeDb('cornerMap', cornerMap); }, [cornerMap]);
+  useEffect(() => { if (synced) writeDb('settleCfg', settleCfg); }, [settleCfg]);
   // 旧・掲示板の未読メッセージを、一度だけ To Do に引き継ぐ
   useEffect(() => {
     if (!loaded.current.tasks || !loaded.current.notes) return;
@@ -768,7 +772,7 @@ function MainApp({ db, onReset }) {
       tab==='menu'   && h(MenuTab,   { shopping, setShopping, shopCats, members }),
       tab==='shop'   && h(ShopTab,   { shopping, setShopping, shopCats, setShopCats, members, cornerMap, setCornerMap }),
       tab==='cal'    && h(CalTab,    { events, setEvents, members }),
-      tab==='budget' && h(BudgetTab, { budget, setBudget, members }),
+      tab==='budget' && h(BudgetTab, { budget, setBudget, members, settleCfg, setSettleCfg }),
       tab==='board'  && h(TaskTab,  { tasks, setTasks, members }),
       tab==='cfg'    && h(CfgTab,    { members, setMembers, onReset }),
     ),
@@ -1950,7 +1954,7 @@ function DonutChart({ data, total, selected, onSelect }) {
   );
 }
 
-function BudgetTab({ budget, setBudget, members }) {
+function BudgetTab({ budget, setBudget, members, settleCfg, setSettleCfg }) {
   const now = new Date();
   const [moOffset, setMoOffset] = useState(0);
   const [show,   setShow]   = useState(false);
@@ -2013,6 +2017,14 @@ function BudgetTab({ budget, setBudget, members }) {
     val: monthly.filter(b => b.type==='expense' && b.memberId===m.id).reduce((s,b) => s+b.amount, 0),
   })).filter(m => m.val > 0);
 
+  // ── 夫婦精算（先頭2メンバー、割合はパパ負担%）──────────────────────────────
+  const papaPct = Math.min(100, Math.max(0, (settleCfg && settleCfg[0] && typeof settleCfg[0].papa==='number') ? settleCfg[0].papa : 50));
+  const adults = members.slice(0,2);
+  const adultExp = adults.map(m => monthly.filter(b => b.type==='expense' && b.memberId===m.id).reduce((s,b)=>s+b.amount,0));
+  const settleTotal = adultExp[0] + (adultExp[1]||0);
+  const papaShare = Math.round(settleTotal * papaPct / 100);
+  const settleDiff = adultExp[0] - papaShare; // +ならママ→パパ、-ならパパ→ママ
+
   // Donut data
   const donutData = BCATS.map(cat => ({
     cat, color: BCLR[cat],
@@ -2074,6 +2086,34 @@ function BudgetTab({ budget, setBudget, members }) {
               totExp > 0 ? (m.val/totExp*100).toFixed(0)+'%' : ''),
           )
         )
+      ),
+    ),
+
+    // ── 夫婦精算 ─────────────────────────────────────────────────────────────
+    adults.length >= 2 && h('div', { className:'card', style:{marginBottom:12, padding:'12px 14px'} },
+      h('div', { className:'card-label' }, '⚖️ 夫婦精算'),
+      h('div', { style:{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:4} },
+        h('span', null, adults[0].emoji+' '+adults[0].name+'の支出'), h('b', null, fmt(adultExp[0]))),
+      h('div', { style:{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:4} },
+        h('span', null, adults[1].emoji+' '+adults[1].name+'の支出'), h('b', null, fmt(adultExp[1]||0))),
+      h('div', { style:{display:'flex',justifyContent:'space-between',fontSize:13,marginBottom:10,color:'#888'} },
+        h('span', null, '合計'), h('span', null, fmt(settleTotal))),
+      h('div', { style:{display:'flex',alignItems:'center',gap:8,marginBottom:10} },
+        h('span', { style:{fontSize:12,fontWeight:700,whiteSpace:'nowrap'} }, '負担割合'),
+        h('input', { type:'range', min:0, max:100, step:5, value:papaPct,
+          style:{flex:1},
+          onChange:e=>setSettleCfg([{id:'ratio',papa:parseInt(e.target.value,10)}]) }),
+        h('span', { style:{fontSize:12,fontWeight:800,whiteSpace:'nowrap'} },
+          adults[0].name+' '+papaPct+' : '+adults[1].name+' '+(100-papaPct)),
+      ),
+      h('div', { style:{background:'#FFF3E8',borderRadius:14,padding:'12px',textAlign:'center'} },
+        settleDiff === 0
+          ? h('div', { style:{fontSize:15,fontWeight:800} }, '精算なし（ぴったり）')
+          : h('div', { style:{fontSize:15,fontWeight:800} },
+              (settleDiff>0 ? adults[1].name+' → '+adults[0].name : adults[0].name+' → '+adults[1].name)
+              + '　' + fmt(Math.abs(settleDiff)) + ' 払う'),
+        h('div', { style:{fontSize:10,color:'#AAA',marginTop:4} },
+          adults[0].name+'負担 '+fmt(papaShare)+' ／ '+adults[1].name+'負担 '+fmt(settleTotal-papaShare)),
       ),
     ),
 
